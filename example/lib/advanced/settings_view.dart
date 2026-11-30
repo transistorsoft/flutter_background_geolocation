@@ -1291,7 +1291,7 @@ const PLUGIN_SETTINGS = {
       'group': 'activity recognition',
       'dataType': 'integer',
       'inputType': 'select',
-      'values': [0, 1, 5, 10, 15],
+      'values': [0, 60000, 300000, 600000, 900000],
       'defaultValue': 0
     }
   ],
