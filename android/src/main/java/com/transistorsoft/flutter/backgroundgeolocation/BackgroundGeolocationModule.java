@@ -547,6 +547,7 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
         if (options.containsKey("persist"))         { builder.setPersist((boolean) options.get("persist")); }
         if (options.containsKey("timeout"))         { builder.setTimeout((int) options.get("timeout")); }
         if (options.containsKey("maximumAge"))      { builder.setMaximumAge(((Integer) options.get("maximumAge")).longValue()); }
+        if (options.containsKey("allowStale"))      { builder.setAllowStale((boolean) options.get("allowStale")); }
         if (options.containsKey("desiredAccuracy")) { builder.setDesiredAccuracy((double) options.get("desiredAccuracy")); }
         if (options.containsKey("extras")) {
             Object extras = options.get("extras");

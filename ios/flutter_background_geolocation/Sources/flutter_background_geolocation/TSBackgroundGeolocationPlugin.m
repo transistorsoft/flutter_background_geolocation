@@ -368,6 +368,9 @@ static NSString *const ACTION_DESTROY_TRANSISTOR_TOKEN = @"destroyTransistorToke
     if (options[@"maximumAge"]) {
         request.maximumAge = [options[@"maximumAge"] doubleValue];
     }
+    if (options[@"allowStale"]) {
+        request.allowStale = [options[@"allowStale"] boolValue];
+    }
     if (options[@"persist"]) {
         request.persist = [options[@"persist"] boolValue];
     }

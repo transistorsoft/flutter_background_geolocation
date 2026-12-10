@@ -492,18 +492,26 @@ class BackgroundGeolocation {
   ///
   /// ## Options
   ///
-  /// #### `@config {int seconds} timeout [60]` An optional location-timeout.  Defaults to [GeoConfig.locationTimeout], `60` seconds unless you change it.  If the timeout expires before a [Location] is retrieved, an error will fire..
+  /// #### `@config {int seconds} timeout [60]` Maximum time to wait for new locations.  Defaults to [GeoConfig.locationTimeout], `60` seconds unless you change it.  At the timeout, the call returns the best new location it received.  With none, it returns the last known location, whatever its age, if the SDK has one (unless `allowStale` is `false`): check the returned [Location.timestamp].  With nothing to return, it throws a [LocationError] (`408`).
   ///
-  /// #### `@config {int millis} maximumAge [0]` Accept the last-recorded-location if no older than supplied value in milliseconds.
+  /// #### `@config {int millis} maximumAge [0]` Age up to which a location ends the call at once.  A location no older than `maximumAge` that also meets `desiredAccuracy` is returned immediately, whether the device fixed it before the call or during it.  With the default `0`, the call always waits for new locations.  Otherwise `maximumAge` is a target, not a limit: with `allowStale: true` (the default), the call can still return an older location at the `timeout`.
+  ///
+  /// #### `@config {bool} allowStale [true]` Whether the call may return a location the device fixed before the call that is older than `maximumAge`.  With `true`, `maximumAge` and `desiredAccuracy` are targets: when no new location arrives before the `timeout`, the call returns the last known location, whatever its age, if the SDK has one.  With `false`, `maximumAge` is a limit: the call returns a location fixed before it only when that location is no older than `maximumAge` at the moment the call returns, and a new location at any age; with nothing it may return, it throws a [LocationError] (`408`).  `desiredAccuracy` stays a target either way.
   ///
   /// #### `@config {bool} persist [true]` Defaults to `true`.  Set `false` to disable persisting the retrieved [Location] in the plugin's SQLite database.
   ///
-  /// #### `@config {int} samples [3]` Sets the maximum number of location-samples to fetch.  The plugin will return the [Location] having the best accuracy.  Defaults to `3`.  Only the final [Location] will be persisted.
+  /// #### `@config {int} samples [3]` Number of new locations to collect before returning the most accurate of them.  Defaults to `3`.  Only the returned [Location] is persisted.  A location the device fixed before the call is not a sample, even when the OS delivers it as a new one: the last known location, often seconds or minutes old, typically arrives first.  On Android with Approximate location only, the SDK collects a single sample, and with `allowStale: true` a location fixed before the call counts as that sample.
   ///
-  /// #### `@config {int} desiredAccuracy [GeoConfig.stationaryRadius]` Sets the desired accuracy of location you're attempting to fetch.  When a location having `accuracy <= desiredAccuracy` is retrieved, the plugin will stop sampling and immediately return that location.  Defaults to your configured [GeoConfig.stationaryRadius].
+  /// #### `@config {int} desiredAccuracy [GeoConfig.stationaryRadius]` Accuracy threshold in meters.  When a location having `accuracy <= desiredAccuracy` that is also no older than `maximumAge` is retrieved, the plugin stops sampling and immediately returns that location.  With the default `maximumAge` of `0`, no location ends the call early.  Otherwise `desiredAccuracy` is a target: the call returns the best location it has even when that misses it.  Defaults to your configured [GeoConfig.stationaryRadius].
   ///
   /// #### `@config {Map} extras` Optional extra-data to attach to the location.  These `extras` will be merged to the configured [PersistenceConfig.extras] and persisted / POSTed to your server (if you've configured the HTTP Layer).
   ///
+  ///
+  /// ## ⚠️ Warning
+  ///
+  /// With the default `allowStale: true`, the returned [Location] can be older than `maximumAge`, by minutes or more.  Check its [Location.timestamp], or pass `allowStale: false`.
+  ///
+  /// On iOS, when iOS reports an error during the call, such as `kCLErrorLocationUnknown`, and no location follows within 5 seconds, the call ends then as it would at its `timeout`; with nothing to return, it throws iOS's error rather than `408`.
   ///
   /// ## Error Codes
   ///
@@ -519,10 +527,10 @@ class BackgroundGeolocation {
   ///
   /// ```dart
   /// Location location = await BackgroundGeolocation.getCurrentPosition(
-  ///   timeout: 30,          // 30 second timeout to fetch location
-  ///   maximumAge: 5000,     // Accept the last-known-location if not older than 5000 ms.
-  ///   desiredAccuracy: 10,  // Try to fetch a location with an accuracy of `10` meters.
-  ///   samples: 3,           // How many location samples to attempt.
+  ///   timeout: 30,          // Seconds to wait for new locations.
+  ///   maximumAge: 5000,     // Return at once a location no older than 5000 ms...
+  ///   desiredAccuracy: 10,  // ...that is accurate to 10 meters or better.
+  ///   samples: 3,           // Otherwise sample up to 3 new locations; return the best.
   ///   extras: {             // [Optional] Attach your own custom meta-data to this location.  This meta-data will be persisted to SQLite and POSTed to your server
   ///     "foo": "bar"
   ///   }
@@ -535,6 +543,7 @@ class BackgroundGeolocation {
       {int? samples,
       int? timeout,
       int? maximumAge,
+      bool? allowStale,
       bool? persist,
       double? desiredAccuracy,
       Map<String, dynamic>? extras}) async {
@@ -542,6 +551,7 @@ class BackgroundGeolocation {
     if (samples != null) options['samples'] = samples;
     if (timeout != null) options['timeout'] = timeout;
     if (maximumAge != null) options['maximumAge'] = maximumAge;
+    if (allowStale != null) options['allowStale'] = allowStale;
     if (persist != null) options['persist'] = persist;
     if (desiredAccuracy != null) options['desiredAccuracy'] = desiredAccuracy;
     if (extras != null) options['extras'] = extras;
