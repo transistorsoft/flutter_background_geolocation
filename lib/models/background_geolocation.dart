@@ -494,7 +494,7 @@ class BackgroundGeolocation {
   ///
   /// #### `@config {int seconds} timeout [60]` Maximum time to wait for new locations.  Defaults to [GeoConfig.locationTimeout], `60` seconds unless you change it.  At the timeout, the call returns the best new location it received.  With none, it returns the last known location, whatever its age, if the SDK has one (unless `allowStale` is `false`): check the returned [Location.timestamp].  With nothing to return, it throws a [LocationError] (`408`).
   ///
-  /// #### `@config {int millis} maximumAge [0]` Age up to which a location ends the call at once.  A location no older than `maximumAge` that also meets `desiredAccuracy` is returned immediately, whether the device fixed it before the call or during it.  With the default `0`, the call always waits for new locations.  Otherwise `maximumAge` is a target, not a limit: with `allowStale: true` (the default), the call can still return an older location at the `timeout`.
+  /// #### `@config {int millis} maximumAge [0]` Age up to which a location ends the call at once.  A location no older than `maximumAge` that also meets `desiredAccuracy` is returned immediately, whether the device fixed it before the call or during it.  With the default `0`, the call always waits for new locations, which an iOS Simulator with a fixed location never sends.  Otherwise `maximumAge` is a target, not a limit: with `allowStale: true` (the default), the call can still return an older location at the `timeout`.
   ///
   /// #### `@config {bool} allowStale [true]` Whether the call may return a location the device fixed before the call that is older than `maximumAge`.  With `true`, `maximumAge` and `desiredAccuracy` are targets: when no new location arrives before the `timeout`, the call returns the last known location, whatever its age, if the SDK has one.  With `false`, `maximumAge` is a limit: the call returns a location fixed before it only when that location is no older than `maximumAge` at the moment the call returns, and a new location at any age; with nothing it may return, it throws a [LocationError] (`408`).  `desiredAccuracy` stays a target either way.
   ///
@@ -512,6 +512,8 @@ class BackgroundGeolocation {
   /// With the default `allowStale: true`, the returned [Location] can be older than `maximumAge`, by minutes or more.  Check its [Location.timestamp], or pass `allowStale: false`.
   ///
   /// On iOS, when iOS reports an error during the call, such as `kCLErrorLocationUnknown`, and no location follows within 5 seconds, the call ends then as it would at its `timeout`; with nothing to return, it throws iOS's error rather than `408`.
+  ///
+  /// On the iOS Simulator, a fixed location (a custom location, or `xcrun simctl location <device> set`) sends no new locations: the call receives only the one the Simulator already has, from before the call.  With the default `maximumAge: 0`, the call waits out its whole `timeout` before it returns that location.  Pass a `maximumAge` long enough to accept it, or play a route such as City Run (`xcrun simctl location <device> run "City Run"`), which sends new locations.  Devices keep delivering new locations.
   ///
   /// ## Error Codes
   ///
