@@ -31,11 +31,14 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.view.FlutterCallbackInformation;
 
-public class HeadlessTask implements MethodChannel.MethodCallHandler, Runnable {
+public class HeadlessTask implements Runnable {
     private static final String KEY_REGISTRATION_CALLBACK_ID    = "registrationCallbackId";
     private static final String KEY_CLIENT_CALLBACK_ID          = "clientCallbackId";
     static private Long sRegistrationCallbackId;
     static private Long sClientCallbackId;
+    // (WO-226) The registration callback id Flutter could not find.  Its events are dropped until registerHeadlessTask()
+    // runs again: queued, they would wait for an engine that never initializes.
+    private static volatile long sUnresolvedRegistrationCallbackId = -1;
 
     private Context mContext;
 
@@ -78,10 +81,17 @@ public class HeadlessTask implements MethodChannel.MethodCallHandler, Runnable {
         sDispatchChannel = null;
     }
 
-    @Override
-    public void onMethodCall(MethodCall call, @NonNull MethodChannel.Result result) {
+    private void onMethodCall(FlutterEngine engine, MethodCall call, @NonNull MethodChannel.Result result) {
         Log.d(BackgroundGeolocation.TAG, "$ " + call.method);
         if (call.method.equalsIgnoreCase("initialized")) {
+            // (WO-226) Flutter binds a message to its handler when it arrives and runs it later on the main looper, so an
+            // "initialized" sent just before destroyBackgroundIsolate() still lands here after it.  Setting the flag for
+            // an engine that is gone would stop startBackgroundIsolate() booting another, and every headless event would
+            // queue until the app is opened again.
+            if (engine != sBackgroundFlutterEngine) {
+                Log.w(BackgroundGeolocation.TAG, "[HeadlessTask] ignoring initialized from a destroyed background isolate; events queued for next isolate");
+                return;
+            }
             sHeadlessTaskRegistered.set(true);
             dispatch();
         } else {
@@ -110,7 +120,12 @@ public class HeadlessTask implements MethodChannel.MethodCallHandler, Runnable {
     // Send event to Client.
     private void dispatch() {
         if (sBackgroundFlutterEngine == null) {
+            // (WO-226) The flag describes the engine: with none, nothing is registered, and a flag left set would stop
+            // startBackgroundIsolate() booting one.
+            sHeadlessTaskRegistered.set(false);
             startBackgroundIsolate();
+            // (WO-226) No engine started, and startBackgroundIsolate() logged why: nothing is waiting to initialize.
+            if (sBackgroundFlutterEngine == null) return;
         }
 
         if (!sHeadlessTaskRegistered.get()) {
@@ -198,6 +213,12 @@ public class HeadlessTask implements MethodChannel.MethodCallHandler, Runnable {
             return;
         }
 
+        // (WO-226) Don't boot and destroy an engine per event for a callback already not found.
+        if (sRegistrationCallbackId == sUnresolvedRegistrationCallbackId) {
+            dropEvents("headless callback not found: " + sRegistrationCallbackId);
+            return;
+        }
+
         FlutterApplicationInfo info = ApplicationInfoLoader.load(mContext);
         String appBundlePath = info.flutterAssetsDir;
 
@@ -208,20 +229,38 @@ public class HeadlessTask implements MethodChannel.MethodCallHandler, Runnable {
         }
 
         AssetManager assets = mContext.getAssets();
-        sBackgroundFlutterEngine = new FlutterEngine(mContext);
-        DartExecutor executor = sBackgroundFlutterEngine.getDartExecutor();
+        final FlutterEngine engine = new FlutterEngine(mContext);
+        sBackgroundFlutterEngine = engine;
+        DartExecutor executor = engine.getDartExecutor();
         // Create the Transmitter channel
         sDispatchChannel = new MethodChannel(executor, BackgroundGeolocationModule.PLUGIN_ID + "/headless", JSONMethodCodec.INSTANCE);
-        sDispatchChannel.setMethodCallHandler(this);
+        // (WO-226) Bound to this engine: this one HeadlessTask serves every engine, so only the handler knows whose
+        // "initialized" it receives.
+        sDispatchChannel.setMethodCallHandler((call, result) -> onMethodCall(engine, call, result));
 
         FlutterCallbackInformation callbackInfo = FlutterCallbackInformation.lookupCallbackInformation(sRegistrationCallbackId);
 
         if (callbackInfo == null) {
-            // TODO TSLog.logger.error(TSLog.error("Fatal: failed to find callback: " + sRegistrationCallbackId));
+            // (WO-226) Tear down what was just created: this engine will never send "initialized", and left in place it
+            // would hold every later event in mEvents.  The lookup stays after new FlutterEngine: in a cold process, the
+            // engine's construction is what loads Flutter's callback cache.
+            sDispatchChannel = null;
+            engine.destroy();
+            sBackgroundFlutterEngine = null;
+            sUnresolvedRegistrationCallbackId = sRegistrationCallbackId;
+            dropEvents("Fatal: failed to find callback: " + sRegistrationCallbackId);
             return;
         }
         DartExecutor.DartCallback dartCallback = new DartExecutor.DartCallback(assets, appBundlePath, callbackInfo);
         executor.executeDartCallback(dartCallback);
+    }
+
+    // (WO-226) With no callback to run them, queued events are dropped, not kept: mEvents would grow with every event.
+    private void dropEvents(String reason) {
+        synchronized (mEvents) {
+            Log.e(BackgroundGeolocation.TAG, "[HeadlessTask] " + reason + "; dropping " + mEvents.size() + " headless event(s) until registerHeadlessTask() runs again");
+            mEvents.clear();
+        }
     }
     /**
      * Persist callbacks in Background-thread.
@@ -259,6 +298,9 @@ public class HeadlessTask implements MethodChannel.MethodCallHandler, Runnable {
 
             sRegistrationCallbackId = prefs.getLong(KEY_REGISTRATION_CALLBACK_ID, -1);
             sClientCallbackId = prefs.getLong(KEY_CLIENT_CALLBACK_ID, -1);
+            // (WO-226) Retry a failed lookup after any registration, even of the same id: a handle is a hash of the
+            // function's name, class and library, and registering it is what writes it back into Flutter's callback cache.
+            sUnresolvedRegistrationCallbackId = -1;
         }
     }
 
