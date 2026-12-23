@@ -173,6 +173,16 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
     }
 
     /**
+     * An engine detached from its Activity.  Android can destroy an old Activity after its replacement has attached with
+     * a new engine; {@link #setActivity} with null would then cancel the new engine's event streams, and Dart is not told.
+     * The old engine's own streams are cancelled in {@link #onDetachedFromEngine}.
+     */
+    void detachActivity(@Nullable final Activity activity) {
+        if (mActivity != activity) return;
+        setActivity(null);
+    }
+
+    /**
      * The engine outlived a configuration-change recreation of its Activity: adopt the new instance without the
      * first-attach work of {@link #setActivity}, whose removeListeners() would silence the surviving Dart isolate's
      * event streams.
