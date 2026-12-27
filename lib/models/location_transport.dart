@@ -1,8 +1,11 @@
 part of '../flutter_background_geolocation.dart';
 
 /// One queued record. `uuid` remains stable across attempts, even if a custom
-/// persistence template omits it from `payloadJson`.
-typedef LocationRecord = ({String uuid, String payloadJson});
+/// persistence template omits it from the read-only `payload`.
+///
+/// The payload reflects the persisted fields. This prototype supports JSON
+/// objects only. An array template causes the entire batch to be retried.
+typedef LocationRecord = ({String uuid, Map<String, dynamic> payload});
 
 /// Only [DeliveryResult.accepted] acknowledges the whole batch. A retry may repeat records
 /// already stored by the backend, so deduplicate by [LocationRecord] UUID.
@@ -11,15 +14,24 @@ enum DeliveryResult { accepted, retry }
 /// Supplies one delivery attempt to [BackgroundGeolocation.ready].
 /// The SDK retains responsibility for the queue, deadlines and retries.
 ///
-/// For example, with an app's generated unary gRPC client and message types:
+/// With the default location schema and an app's generated unary gRPC client:
 /// ```dart
-/// await BackgroundGeolocation.ready(config, transport: LocationTransport((batch) async {
-///   await client.report(ReportRequest(records: [
-///     for (final row in batch) Record(uuid: row.uuid, json: row.payloadJson),
-///   ]));
+/// Future<DeliveryResult> sendBatch(List<LocationRecord> batch) async {
+///   final locations = batch.map((record) {
+///     final coords = record.payload['coords'] as Map<String, dynamic>;
+///     return LocationReport(
+///       uuid: record.uuid,
+///       latitude: (coords['latitude'] as num).toDouble(),
+///       longitude: (coords['longitude'] as num).toDouble(),
+///       accuracy: (coords['accuracy'] as num).toDouble(),
+///     );
+///   });
+///   await client.report(ReportRequest(locations: locations));
 ///   // This RPC returns OK only after the server commits the entire batch.
 ///   return DeliveryResult.accepted;
-/// }));
+/// }
+///
+/// await BackgroundGeolocation.ready(config, transport: LocationTransport(sendBatch));
 /// ```
 abstract interface class LocationTransport {
   /// Adapt an asynchronous function without implementing a class.
@@ -75,20 +87,28 @@ Future<String> _dispatchBatch(
   final rows = call.arguments;
   if (rows is! List || rows.isEmpty) return DeliveryResult.retry.name;
 
-  final records = <LocationRecord>[];
-  for (final row in rows) {
-    if (row case {'uuid': String id, 'payloadJson': String payload}
-        when id.isNotEmpty && payload.isNotEmpty) {
-      records.add((uuid: id, payloadJson: payload));
-    } else {
-      return DeliveryResult.retry.name;
-    }
-  }
-
   try {
+    final records = <LocationRecord>[];
+    for (final row in rows) {
+      if (row case {'uuid': String id, 'payloadJson': String json}
+          when id.isNotEmpty) {
+        final payload = jsonDecode(json, reviver: _freezePayload);
+        if (payload is! Map<String, dynamic>) return DeliveryResult.retry.name;
+        records.add((uuid: id, payload: payload));
+      } else {
+        return DeliveryResult.retry.name;
+      }
+    }
     return (await transport.send(List.unmodifiable(records))).name;
   } catch (_) {
     // Avoid relaying application exceptions or payloads over the channel.
     return DeliveryResult.retry.name;
   }
 }
+
+// Keep the native queue's JSON representation private to the plugin.
+Object? _freezePayload(Object? key, Object? value) => switch (value) {
+      Map<String, dynamic> map => Map<String, dynamic>.unmodifiable(map),
+      List list => List.unmodifiable(list),
+      _ => value,
+    };

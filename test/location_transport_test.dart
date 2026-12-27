@@ -12,7 +12,10 @@ const _state = {
   'schedulerEnabled': false,
   'odometer': 0.0,
 };
-const _row = {'uuid': 'a', 'payloadJson': '{"speed":0}'};
+const _row = {
+  'uuid': 'a',
+  'payloadJson': '{"coords":{"latitude":45.5,"longitude":-73.6,"accuracy":5}}',
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -52,7 +55,7 @@ void main() {
     final config = Config(http: HttpConfig(batchSync: true));
     final rows = [
       _row,
-      {..._row, 'uuid': 'b'}
+      {'uuid': 'b', 'payloadJson': '{"tags":["walk",null],"moving":true}'},
     ];
     final attempts = <List<LocationRecord>>[];
     messenger.setMockMethodCallHandler(_transport, (call) async {
@@ -74,10 +77,20 @@ void main() {
 
     expect(await send(rows), 'accepted');
     expect(attempts, hasLength(2));
-    expect(attempts.last, attempts.first);
-    expect(attempts.first.map((r) => r.uuid), ['a', 'b']);
-    expect(attempts.first.first.payloadJson, _row['payloadJson']);
-    expect(attempts.first.clear, throwsUnsupportedError);
+    for (final batch in attempts) {
+      expect(batch.map((r) => r.uuid), ['a', 'b']);
+      final coords = batch.first.payload['coords'] as Map<String, dynamic>;
+      expect(coords, {'latitude': 45.5, 'longitude': -73.6, 'accuracy': 5});
+      expect(batch.last.payload, {
+        'tags': ['walk', null],
+        'moving': true,
+      });
+      expect(batch.clear, throwsUnsupportedError);
+      expect(batch.first.payload.clear, throwsUnsupportedError);
+      expect(coords.clear, throwsUnsupportedError);
+      expect(
+          (batch.last.payload['tags'] as List).clear, throwsUnsupportedError);
+    }
   });
 
   test('invalid batches and sender exceptions return retry', () async {
@@ -91,12 +104,15 @@ void main() {
       }),
     );
     expect(await send([]), 'retry');
-    expect(
-        await send([
-          _row,
-          {'uuid': 'bad'}
-        ]),
-        'retry');
+    for (final invalid in [
+      {'uuid': 'bad'},
+      {..._row, 'uuid': ''},
+      {..._row, 'payloadJson': '{'},
+      {..._row, 'payloadJson': '[45.5,-73.6]'},
+      {..._row, 'payloadJson': 'null'},
+    ]) {
+      expect(await send([_row, invalid]), 'retry');
+    }
     expect(calls, 0);
     expect(await send([_row]), 'retry');
     expect(calls, 1);
