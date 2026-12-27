@@ -233,7 +233,17 @@ class BackgroundGeolocation {
   ///   print('[ready] - ${state}')
   /// });
   /// ```
-  static Future<State> ready(Config config) async {
+  ///
+  /// **Experimental:** Pass [transport] to replace HTTP for this launch.
+  /// Register it on each launch and omit the HTTP URL. A native SDK without
+  /// the proposed transport hook will throw [UnsupportedError].
+  static Future<State> ready(
+    Config config, {
+    LocationTransport? transport,
+  }) async {
+    if (transport != null) {
+      return _readyWithTransport(config, transport);
+    }
     Map state =
         (await _methodChannel.invokeMapMethod('ready', config.toMap()))!;
     return State(state);
