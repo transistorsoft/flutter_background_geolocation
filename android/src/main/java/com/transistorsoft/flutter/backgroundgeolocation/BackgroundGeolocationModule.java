@@ -1,10 +1,8 @@
 package com.transistorsoft.flutter.backgroundgeolocation;
 
 import android.app.Activity;
-import android.app.Application;
 import android.content.Context;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -65,7 +63,7 @@ import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
-public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHandler, Application.ActivityLifecycleCallbacks {
+public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHandler {
     private static BackgroundGeolocationModule sInstance;
 
     static BackgroundGeolocationModule getInstance() {
@@ -92,7 +90,6 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
     private static final String ACTION_REGISTER_PLUGIN   = "registerPlugin";
     private static final String ACTION_REQUEST_TEMPORARY_FULL_ACCURACY = "requestTemporaryFullAccuracy";
     private static final String JOB_SERVICE_CLASS         = "com.transistorsoft.flutter.backgroundgeolocation.HeadlessTask";
-    private boolean mIsInitialized  = false;
     private boolean mReady          = false;
     private final Map<BinaryMessenger, MethodChannel> mMethodChannels = new HashMap<>();
     private final Map<BinaryMessenger, List<EventChannel.StreamHandler>> mStreamHandlers = new HashMap<>();
@@ -128,11 +125,7 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
 
     void setActivity(@Nullable final Activity activity) {
         if (activity != null) {
-            if (mActivity != null) {
-                if (mActivity.hashCode() == activity.hashCode()) return;
-                mActivity.getApplication().unregisterActivityLifecycleCallbacks(this);
-            }
-            activity.getApplication().registerActivityLifecycleCallbacks(this);
+            if (mActivity != null && mActivity.hashCode() == activity.hashCode()) return;
 
             // Tear down any lingering headless FlutterEngine spawned by
             // HeadlessTask while the main Activity was gone.  Keeping it
@@ -141,14 +134,13 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
             HeadlessTask.destroyBackgroundIsolate();
 
             mReady = false;
-            mIsInitialized = false;
 
             registerHandlersForAllMessengers();
 
             // (WO-208) The set-up commits config, so it runs in the SDK's own queue (setUpAsync, WO-209): Dart's calls,
-            // the streams' listens and cancels, and onActivityStarted's SDK work all go through getInstanceAsync, and
-            // so come after it.  On the SDK's pool it was unordered: a release build's first ready() could commit
-            // while it did, and the set-up's older copy of the config put the config from before ready() back.
+            // and the streams' listens and cancels, all go through getInstanceAsync, and so come after it.  On the
+            // SDK's pool it was unordered: a release build's first ready() could commit while it did, and the set-up's
+            // older copy of the config put the config from before ready() back.
             BackgroundGeolocation.setUpAsync(mContext, adapter -> {
                 // flutter#1715: never hand the Activity to the SDK from this thread.  We are still inside
                 // FlutterActivity.onCreate, before its setContentView(): getInstance(activity) and
@@ -157,16 +149,22 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
                 new Handler(Looper.getMainLooper()).post(() -> {
                     // Detached, or replaced by another Activity, before the main thread got here.
                     if (mActivity != activity) return;
+                    // flutter#1739: the only hand-over of a newly attached Activity.  An app-wide onActivityStarted
+                    // used to repeat it with the first Activity to start, which under FlutterFragmentActivity (it
+                    // attaches plugins after its own start) was the SDK's own Activity, or another library's.
                     adapter.setActivity(activity);
                 });
                 adapter.removeListeners();
+                // Handle play-services connect errors.
+                adapter.onPlayServicesConnectError(new TSPlayServicesConnectErrorCallback() {
+                    @Override
+                    public void onPlayServicesConnectError(int errorCode) {
+                        handlePlayServicesConnectError(errorCode);
+                    }
+                });
                 TSConfig.getInstance(mContext.getApplicationContext()).setUpForBridge(JOB_SERVICE_CLASS);
             });
         } else if (mActivity != null) {
-            Application app = mActivity.getApplication();
-            if (app != null) {
-                app.unregisterActivityLifecycleCallbacks(this);
-            }
             cancelStreamHandlersForAllMessengers();            
         }
         mActivity = activity;
@@ -249,26 +247,6 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
             // cannot overtake a listen still waiting for the SDK to be built.
             BackgroundGeolocation.getInstanceAsync(mContext, adapter -> handler.onCancel(null));
         }
-    }
-
-    private void initializeLocationManager(Activity activity) {
-        mIsInitialized = true;
-
-        if (activity == null) {
-            return;
-        }
-        // (WO-190) onActivityStarted, on main, at launch: the SDK's pool may still be building the SDK (setActivity),
-        // and getInstance() would wait here for the class lock.  Through the same queue as Dart's calls.
-        BackgroundGeolocation.getInstanceAsync(mContext, bgGeo -> {
-            bgGeo.setActivity(activity);
-            // Handle play-services connect errors.
-            bgGeo.onPlayServicesConnectError((new TSPlayServicesConnectErrorCallback() {
-                @Override
-                public void onPlayServicesConnectError(int errorCode) {
-                    handlePlayServicesConnectError(errorCode);
-                }
-            }));
-        });
     }
 
     // Shows Google Play Services error dialog prompting user to install / update play-services.
@@ -1190,35 +1168,5 @@ public class BackgroundGeolocationModule  implements MethodChannel.MethodCallHan
 
     private void resultWithState(@NonNull MethodChannel.Result result) {
         result.success(TSConfig.getInstance(mContext).toMap(false));
-    }
-
-    @Override
-    public void onActivityCreated(Activity activity, Bundle bundle) { }
-
-    @Override
-    public void onActivityPaused(Activity activity) {
-    }
-
-    @Override
-    public void onActivityResumed(@NonNull Activity activity) {
-
-    }
-    @Override
-    public void onActivityStarted(Activity activity) {
-        if (!mIsInitialized) {
-            initializeLocationManager(activity);
-        }
-    }
-    @Override
-    public void onActivityStopped(@NonNull Activity activity) {
-
-    }
-
-    @Override
-    public void onActivitySaveInstanceState(Activity activity, Bundle bundle) { }
-
-    @Override
-    public void onActivityDestroyed(Activity activity) {
-
     }
 }
