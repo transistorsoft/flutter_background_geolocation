@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 5.11.1 &mdash; 2026-12-30
 
 * [Fixed][Android] With a `MainActivity` that extends `FlutterFragmentActivity`, the plugin could give the SDK the wrong Activity. Flutter attaches plugins to a `FlutterFragmentActivity` after it has started, and the plugin then took the next Activity to start in the app for the main one. That was usually the SDK's own, which checks the device's location settings after `start()` and closes at once, so a later `requestPermission()` could crash with `NullPointerException: Attempt to invoke virtual method 'android.os.Handler android.app.FragmentHostCallback.getHandler()' on a null object reference`, or return without showing the `backgroundPermissionRationale`. It could also be another library's, such as a sign-in or payment screen: when that closed, the SDK took your app for terminated, so `start()` could fail with `Permission denied` without asking the user, and with `stopOnTerminate: true` tracking could stop. The SDK is now only ever given the Activity the plugin is attached to (#1739)
 
