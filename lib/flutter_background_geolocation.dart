@@ -40,6 +40,7 @@ part 'models/device_settings.dart';
 part 'models/logger.dart';
 part 'models/event.dart';
 part 'models/location.dart';
+part 'models/location_transport.dart';
 part 'models/geofence.dart';
 part 'models/activity_change_event.dart';
 part 'models/location_filter_event.dart';
